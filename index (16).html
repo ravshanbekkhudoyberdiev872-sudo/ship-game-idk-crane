@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harbor Crane</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@600&family=Big+Shoulders+Display:wght@800&display=swap" rel="stylesheet">
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; }
+  body { background:linear-gradient(#3b4f7a 0%, #F29E4C 38%, #ffd59a 52%, #1F6F8B 100%); }
+  canvas { display:block; }
+  #msg { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); padding:10px 18px;
+    background:#10273D; color:#F6F1E7; border-radius:8px; font:600 16px Barlow, sans-serif;
+    box-shadow:0 6px 20px #0006; white-space:nowrap; opacity:0; transition:opacity .3s; }
+  #hud { position:fixed; top:0; left:0; right:0; display:flex; flex-wrap:wrap; gap:6px 24px; padding:10px 18px;
+    background:#10273Dee; color:#F6F1E7; font:800 24px 'Big Shoulders Display', Impact, sans-serif; box-shadow:0 4px 16px #0005; }
+  #hud span:first-child { color:#F7C21A; margin-right:auto; }
+  #screen { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:#10273D66; }
+  #card { background:#10273D; color:#F6F1E7; text-align:center; padding:24px 32px; margin:16px; max-width:360px;
+    border-radius:14px; border-top:6px solid #F7C21A; box-shadow:0 20px 50px #0008; font:600 16px/1.5 Barlow, sans-serif; }
+  h1 { margin:0 0 8px; font:800 40px 'Big Shoulders Display', Impact, sans-serif; }
+  button { background:#F7C21A; color:#10273D; border:0; border-radius:8px; padding:10px 24px; cursor:pointer;
+    font:800 22px 'Big Shoulders Display', Impact, sans-serif; box-shadow:0 4px 0 #a98200; transition:transform .15s; }
+  button:hover { transform:translateY(-2px); }
+  #msg { bottom:96px; }
+  #gauge { position:fixed; left:16px; bottom:16px; width:200px; padding:10px 14px; background:#10273Dee; color:#F6F1E7;
+    border-radius:10px; font:600 14px Barlow, sans-serif; box-shadow:0 6px 20px #0006; }
+  #track { height:10px; margin:6px 0; background:#ffffff22; border-radius:5px; overflow:hidden; }
+  #fill { height:100%; width:0; background:#2A9D8F; }
+  #mute { font-size:16px; padding:2px 12px; box-shadow:none; }
+</style>
+</head>
+<body>
+<div id="msg" role="status"></div>
+<div id="hud"><span>Harbor Crane</span><span id="shiftText">Shift 1</span><span id="scoreText">Score 0</span><span id="timeText">Time 2:00</span><button id="mute">Sound on</button></div>
+<div id="gauge"><span id="swingText">Swing: steady</span><div id="track"><div id="fill"></div></div><span id="windText">Wind: calm</span></div>
+<div id="screen"><div id="card"><h1 id="title">Shift 1</h1>
+<p id="info">Load each container onto the spot of its own colour. Stop the swing before you press Space to set it down.</p>
+<button id="go">Start shift</button></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xf2b071, 70, 220);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 500);
+const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+// Evening light
+scene.add(new THREE.HemisphereLight(0xffe2bd, 0x10273D, 0.7));
+const sun = new THREE.DirectionalLight(0xffb566, 1.1);
+sun.position.set(30, 35, 25);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left:-45, right:45, top:45, bottom:-45 });
+sun.shadow.bias = -0.0005;
+scene.add(sun);
+
+const mat = (color, rough = 0.7) => new THREE.MeshStandardMaterial({ color, roughness:rough });
+function box(w, h, d, color, x, y, z, parent = scene) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color));
+  m.position.set(x, y, z);
+  m.castShadow = m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+function beam(a, b, size, color, parent = scene) {
+  const from = new THREE.Vector3(...a), to = new THREE.Vector3(...b);
+  const m = box(size, size, from.distanceTo(to), color, 0, 0, 0, parent);
+  m.position.copy(from).add(to).multiplyScalar(0.5);
+  m.lookAt(to);
+}
+
+// Sea
+const seaGeo = new THREE.PlaneGeometry(400, 400, 100, 100);
+seaGeo.rotateX(-Math.PI / 2);
+const sea = new THREE.Mesh(seaGeo, new THREE.MeshStandardMaterial({
+  color:0x1F6F8B, roughness:0.35, metalness:0.2, flatShading:true }));
+sea.receiveShadow = true;
+scene.add(sea);
+
+// Concrete dock
+box(30, 3, 26, 0x9d9a93, -15, 0.5, 0);
+box(0.6, 0.3, 26, 0xF7C21A, -0.3, 2.1, 0);
+for (let z = -11; z <= 11; z += 5.5) {
+  box(0.7, 0.8, 0.7, 0x10273D, -1.2, 2.4, z);
+  box(0.8, 2, 1.4, 0x222222, 0.3, 0.8, z); // bumpers
+}
+
+// Ship
+const hull = new THREE.Shape();
+hull.moveTo(3, -5);
+hull.lineTo(26, -5);
+hull.quadraticCurveTo(31, -4, 34, 0);
+hull.quadraticCurveTo(31, 4, 26, 5);
+hull.lineTo(3, 5);
+function slab(height, y, color) {
+  const g = new THREE.ExtrudeGeometry(hull, { depth:height, bevelEnabled:false });
+  g.rotateX(-Math.PI / 2);
+  const m = new THREE.Mesh(g, mat(color));
+  m.position.y = y;
+  m.castShadow = m.receiveShadow = true;
+  ship.add(m);
+}
+const ship = new THREE.Group();
+scene.add(ship);
+slab(1.2, -0.2, 0xD9483B);
+slab(2, 1, 0x10273D);
+slab(0.2, 3, 0x6f7b85);
+box(3.5, 4, 7, 0xF6F1E7, 26, 5.2, 0, ship);
+box(3.7, 0.9, 7.2, 0x10273D, 26, 6, 0, ship);
+box(1.4, 2.5, 1.4, 0xD9483B, 26.5, 8.4, 0, ship);
+
+// Glowing target spots
+const spots = [0xD9483B, 0x2A9D8F, 0x3A5BC7, 0xF29E4C].map((color, i) => {
+  const x = 6.5 + i * 4.9;
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(4, 0.1, 6),
+    new THREE.MeshBasicMaterial({ color, transparent:true, opacity:0.75 }));
+  pad.position.set(x, 3.27, 0);
+  const glow = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.6, 6.2),
+    new THREE.MeshBasicMaterial({ color, transparent:true, opacity:0.2,
+      blending:THREE.AdditiveBlending, depthWrite:false }));
+  glow.position.set(x, 4, 0);
+  ship.add(pad, glow);
+  return glow;
+});
+
+// Tall yellow crane frame
+const Y = 0xF7C21A;
+const crane = new THREE.Group();
+scene.add(crane);
+for (const z of [-6, 6]) {
+  for (const x of [-10, -3]) {
+    box(1, 20, 1, Y, x, 12, z, crane);
+    box(2.2, 0.8, 2.2, 0x10273D, x, 2.4, z, crane);
+  }
+  beam([-10, 3, z], [-3, 12, z], 0.35, Y, crane);
+  beam([-3, 12, z], [-10, 21, z], 0.35, Y, crane);
+  beam([-10, 22, z], [-3, 22, z], 0.8, Y, crane);
+}
+for (const x of [-10, -3]) beam([x, 22, -6], [x, 22, 6], 0.8, Y, crane);
+for (const z of [-2, 2]) {
+  beam([-15, 22, z], [25, 22, z], 0.8, Y, crane);   // boom rails
+  beam([-6, 29, z], [24, 22.4, z], 0.18, 0x10273D, crane);
+  beam([-6, 29, z], [-15, 22.4, z], 0.18, 0x10273D, crane);
+  beam([-10, 22, z], [-6, 29, z], 0.6, Y, crane);
+  beam([-3, 22, z], [-6, 29, z], 0.6, Y, crane);
+}
+for (let x = -15; x <= 25; x += 5) beam([x, 22, -2], [x, 22, 2], 0.3, Y, crane);
+box(4, 2.5, 4.5, 0x10273D, -13, 23.6, 0, crane); // counterweight
+
+// Trolley, cables and hook
+const trolley = box(3, 0.9, 5, 0x10273D, 8, 21.2, 0, crane);
+const hook = new THREE.Group();
+scene.add(hook);
+box(1.8, 1, 1.8, Y, 0, 0, 0, hook);
+box(0.35, 0.7, 0.35, 0x10273D, 0, -0.8, 0, hook);
+const curl = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.16, 8, 20, Math.PI * 1.5), mat(0x10273D, 0.4));
+curl.position.y = -1.55;
+curl.rotation.z = Math.PI;
+curl.castShadow = true;
+hook.add(curl);
+
+const cableGeo = new THREE.CylinderGeometry(0.07, 0.07, 1, 6);
+const cables = [-0.7, 0.7].map(z => {
+  const m = new THREE.Mesh(cableGeo, mat(0x222222));
+  scene.add(m);
+  return { m, z };
+});
+
+// Controls
+const keys = {};
+addEventListener('keydown', e => {
+  if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+  if (e.code === 'Space' && !e.repeat && state === 'idle' && playing) {
+    const { x, z } = axes;
+    gentle = swing() < 1;
+    state = 'settle';
+  }
+  keys[e.code] = true;
+});
+addEventListener('keyup', e => keys[e.code] = false);
+addEventListener('blur', () => Object.keys(keys).forEach(k => keys[k] = false));
+const held = (a, b) => keys[a] || keys[b] ? 1 : 0;
+
+// x = trolley along the boom, z = whole crane along the dock
+const SPEED = 7, ACCEL = 4, CARRY = 8, GRAVITY = 15, DAMPING = 0.6;
+const axes = {
+  x: { pos:8, vel:0, angle:0, spin:0, min:-13.5, max:24 },
+  z: { pos:0, vel:0, angle:0, spin:0, min:-5, max:5 }
+};
+function move(a, input, dt) {
+  const damping = state === 'idle' ? DAMPING : 2.5;
+  let target = input * SPEED;
+  const room = input > 0 ? a.max - a.pos : a.pos - a.min;
+  const safe = Math.sqrt(2 * ACCEL * Math.max(0, room)); // brake gently at the ends
+  target = Math.max(-safe, Math.min(safe, target));
+  const old = a.vel;
+  a.vel += Math.max(-ACCEL * dt, Math.min(ACCEL * dt, target - a.vel));
+  a.pos = Math.max(a.min, Math.min(a.max, a.pos + a.vel * dt));
+  // pendulum: pushed by the crane, pulled back by gravity
+  const push = (a.vel - old) / dt;
+  const blow = a === axes.x && state === 'idle' ? wind : 0;
+  a.spin += (-GRAVITY * Math.sin(a.angle) + (blow - push) * Math.cos(a.angle)) / length * dt;
+  a.spin *= Math.exp(-damping * dt);
+  a.angle += a.spin * dt;
+}
+
+const up = new THREE.Vector3(0, 1, 0), top_ = new THREE.Vector3(), end_ = new THREE.Vector3();
+// Containers: 3.6 wide (x), 2.2 tall, 5 deep (z)
+function container(color, x, y, z) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  scene.add(g);
+  box(3.5, 2.2, 4.9, color, 0, 0, 0, g);
+  const rib = new THREE.Color(color).multiplyScalar(0.75).getHex();
+  for (let i = -2; i <= 2; i++) {
+    box(0.08, 1.8, 0.35, rib, -1.78, 0, i * 0.9, g);
+    box(0.08, 1.8, 0.35, rib, 1.78, 0, i * 0.9, g);
+  }
+  for (let i = -1; i <= 1; i++) box(0.35, 1.8, 0.08, rib, i, 0, 2.48, g);
+  return g;
+}
+const containers = [];
+const COLORS = [0xD9483B, 0x2A9D8F, 0x3A5BC7, 0xF29E4C]; // same order as the spots
+const SHIFTS = [
+  { boxes:4, time:120, tol:1.5 },
+  { boxes:6, time:150, tol:1.1 },
+  { boxes:8, time:165, tol:0.8 }
+];
+const PLACES = [[-6.5,-3,0], [-6.5,3,0], [-13.5,-3,0], [-13.5,3,0], [-6.5,-3,1], [-6.5,3,1], [-13.5,-3,1], [-13.5,3,1]];
+let shift = 0, score = 0, shiftStart = 0, timeLeft = 120, playing = false, gentle = false;
+const $ = id => document.getElementById(id);
+
+let wind = 0, clock = 0;
+const WIND = [0, 0.6, 0.9];
+// below 1 means a gentle landing
+function swing() {
+  const { x, z } = axes;
+  return Math.max(Math.hypot(x.angle, z.angle) / 0.06, Math.hypot(x.spin, z.spin) / 0.08, Math.hypot(x.vel, z.vel));
+}
+
+// Sounds, made in the browser (no files needed)
+let audio = null, muted = false, hum = null;
+function tone(freq, seconds, type = 'sine', vol = 0.15, delay = 0, slide = freq) {
+  if (!audio || muted) return;
+  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + delay;
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  o.frequency.exponentialRampToValueAtTime(slide, t + seconds);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + seconds);
+  o.connect(g).connect(audio.destination);
+  o.start(t);
+  o.stop(t + seconds);
+}
+const clunk = () => tone(140, 0.25, 'square', 0.12, 0, 50);
+const chime = () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.35, 'triangle', 0.15, i * 0.09));
+function startAudio() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (audio || !AC) return;
+  audio = new AC();
+  const motor = audio.createOscillator();
+  hum = audio.createGain();
+  motor.type = 'sawtooth';
+  motor.frequency.value = 55;
+  hum.gain.value = 0;
+  motor.connect(hum).connect(audio.destination);
+  motor.start();
+}
+$('mute').onclick = () => {
+  muted = !muted;
+  $('mute').textContent = muted ? 'Sound off' : 'Sound on';
+  $('mute').blur();
+};
+
+// Seagulls
+const gulls = [0, 1, 2, 3, 4].map(i => {
+  const g = new THREE.Group();
+  const wings = [-1, 1].map(side => {
+    const pivot = new THREE.Group();
+    box(1.2, 0.08, 0.4, 0xF6F1E7, side * 0.6, 0, 0, pivot).castShadow = false;
+    g.add(pivot);
+    return { pivot, side };
+  });
+  box(0.25, 0.25, 0.8, 0xF6F1E7, 0, 0, 0, g);
+  scene.add(g);
+  return { g, wings, r:14 + i * 5, y:25 + i % 3 * 3, speed:0.18 + i * 0.02, phase:i * 1.7 };
+});
+
+// Confetti
+const bits = [], bitGeo = new THREE.PlaneGeometry(0.35, 0.2);
+const bitMats = [0xF7C21A, 0xD9483B, 0x2A9D8F, 0x3A5BC7, 0xF6F1E7].map(color =>
+  new THREE.MeshBasicMaterial({ color, side:THREE.DoubleSide }));
+function confetti(at, count) {
+  for (let i = 0; i < count; i++) {
+    const m = new THREE.Mesh(bitGeo, bitMats[i % 5]);
+    m.position.copy(at);
+    scene.add(m);
+    bits.push({ m, life:2 + Math.random(),
+      v:new THREE.Vector3(Math.random() * 10 - 5, 5 + Math.random() * 9, Math.random() * 10 - 5) });
+  }
+}
+
+function effects(dt) {
+  clock += dt;
+  const strength = playing ? WIND[shift] : 0;
+  wind = strength * (0.6 + 0.4 * Math.sin(clock * 0.7)); // gusts rise and fall
+  const level = swing();
+  $('fill').style.width = Math.min(100, level * 50) + '%';
+  $('fill').style.background = level < 1 ? '#2A9D8F' : level < 1.6 ? '#F7C21A' : '#D9483B';
+  $('swingText').textContent = level < 1 ? 'Swing: steady' : 'Swing: wait';
+  $('windText').textContent = !strength ? 'Wind: calm' : 'Wind: ' + (wind > strength * 0.6 ? 'gusting →' : 'easing →');
+  if (hum) hum.gain.value = muted || !playing ? 0 : Math.min(0.04, Math.hypot(axes.x.vel, axes.z.vel) * 0.006);
+  for (const b of gulls) {
+    const a = clock * b.speed + b.phase;
+    b.g.position.set(8 + Math.cos(a) * b.r, b.y + Math.sin(a * 3), -8 + Math.sin(a) * b.r * 0.6);
+    b.g.rotation.y = Math.atan2(-Math.sin(a), Math.cos(a) * 0.6);
+    b.wings.forEach(w => w.pivot.rotation.z = w.side * Math.sin(clock * 6 + b.phase) * 0.5);
+  }
+  if (playing && Math.random() < dt / 9) [0, 0.22].forEach(d => tone(1500, 0.18, 'triangle', 0.04, d, 900));
+  for (let i = bits.length - 1; i >= 0; i--) {
+    const b = bits[i];
+    b.life -= dt;
+    b.v.y -= 9 * dt;
+    b.v.multiplyScalar(Math.exp(-0.8 * dt));
+    b.m.position.addScaledVector(b.v, dt);
+    b.m.rotation.x += 7 * dt;
+    b.m.rotation.y += 5 * dt;
+    if (b.life <= 0) { scene.remove(b.m); bits.splice(i, 1); }
+  }
+}
+
+function hud() {
+  const t = Math.ceil(timeLeft);
+  $('shiftText').textContent = 'Shift ' + (shift + 1);
+  $('scoreText').textContent = 'Score ' + score;
+  $('timeText').textContent = 'Time ' + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+  $('timeText').style.color = t <= 20 ? '#ff7b6b' : '';
+}
+function setup() {
+  containers.splice(0).forEach(c => scene.remove(c));
+  const colors = PLACES.slice(0, SHIFTS[shift].boxes).map((_, i) => i % 4).sort(() => Math.random() - 0.5);
+  colors.forEach((n, i) => {
+    const [x, z, level] = PLACES[i];
+    const c = container(COLORS[n], x, 3.1 + level * 2.2, z);
+    c.userData = { spot:n, done:false };
+    containers.push(c);
+  });
+  Object.assign(axes.x, { pos:8, vel:0, angle:0, spin:0 });
+  Object.assign(axes.z, { pos:0, vel:0, angle:0, spin:0 });
+  state = 'idle'; length = CARRY; carried = null; target = null;
+  timeLeft = SHIFTS[shift].time;
+  shiftStart = score;
+  hud();
+}
+function finish(won) {
+  playing = false;
+  if (won) { [0, 8, 16].forEach(x => confetti(new THREE.Vector3(x, 12, 4), 70)); [523, 523, 784, 1047].forEach((f, i) => tone(f, 0.4, 'square', 0.08, 0.5 + i * 0.18)); }
+  const bonus = won ? Math.ceil(timeLeft) * 5 : 0;
+  score += bonus;
+  const last = shift === SHIFTS.length - 1;
+  $('title').textContent = won ? (last ? 'All shifts complete' : 'Shift complete') : 'Time is up';
+  $('info').textContent = won ? 'Time bonus ' + bonus + '. Total score ' + score + '.' : 'The ship is not fully loaded. Try this shift again.';
+  $('go').textContent = won ? (last ? 'Play again' : 'Start next shift') : 'Retry shift';
+  hud();
+  if (!won) score = shiftStart;
+  else if (last) { shift = 0; score = 0; }
+  else shift++;
+  $('screen').style.display = 'flex';
+}
+$('go').onclick = () => {
+  startAudio();
+  setup();
+  $('screen').style.display = 'none';
+  $('go').blur();
+  playing = true;
+};
+function judge(c, x, z) {
+  if (x < 3) return;
+  const dx = Math.abs(x - (6.5 + c.userData.spot * 4.9)), dz = Math.abs(z);
+  const off = Math.max(dx, dz), tol = SHIFTS[shift].tol;
+  if (dx > 2.5) return say('Wrong colour spot. No points');
+  if (off > tol) return say('Off centre. Lift it and try again');
+  if (!gentle) return say('Hard landing. Stop the swing first');
+  const extra = Math.round(100 * (1 - off / tol));
+  c.userData.done = true;
+  chime();
+  confetti(c.position, 80);
+  score += 100 + extra;
+  say('Loaded +100, accuracy +' + extra);
+  hud();
+  if (containers.every(k => k.userData.done)) finish(true);
+}
+
+let state = 'idle', length = CARRY, goal = CARRY, carried = null, drop = 0, msgTimer;
+const offset = new THREE.Vector3(), under = new THREE.Vector3();
+function say(text) {
+  const el = document.getElementById('msg');
+  el.textContent = text;
+  el.style.opacity = 1;
+  clearTimeout(msgTimer);
+  if (!text.startsWith('Loaded')) tone(180, 0.2, 'sawtooth', 0.08);
+  msgTimer = setTimeout(() => el.style.opacity = 0, 2200);
+}
+function plan() {
+  const x = axes.x.pos, z = axes.z.pos;
+  const near = containers.filter(c => c !== carried &&
+    Math.abs(c.position.x - x) < 3.6 && Math.abs(c.position.z - z) < 5);
+  near.sort((a, b) => b.position.y - a.position.y);
+  const top = near[0];
+  const lined = top && Math.abs(top.position.x - x) < 2 && Math.abs(top.position.z - z) < 2.8;
+  if (top && !lined) return say('Line up with the container');
+  if (!carried) {
+    if (top && top.userData.done) return say('Already loaded');
+    if (!top) return say('No container under the hook');
+    goal = 21 - (top.position.y + 1.1 + 2.1);
+    return top;
+  }
+  const dock = x <= -1.7, ship = x >= 4.8 && x <= 27 && Math.abs(z) <= 3.5;
+  if (ship && x > 22) return say('The bridge is in the way');
+  if (!top && !dock && !ship) return say('Set it down on the dock or the ship');
+  drop = top ? top.position.y + 2.2 : (dock ? 3.1 : 4.4);
+  goal = 21 - (drop + 1.1 + 2.1);
+  return carried;
+}
+let target = null;
+function runHoist(dt) {
+  const still = Object.values(axes).every(a =>
+    Math.abs(a.vel) < 0.05 && Math.abs(a.angle) < 0.015 && Math.abs(a.spin) < 0.02);
+  if (state === 'settle' && still) {
+    target = plan();
+    state = target ? 'down' : 'idle';
+  }
+  if (state !== 'down' && state !== 'up') return;
+  const end = state === 'down' ? goal : CARRY;
+  length += Math.max(-6 * dt, Math.min(6 * dt, end - length));
+  if (length !== end && Math.abs(end - length) > 0.001) return;
+  if (state === 'up') { state = 'idle'; return; }
+  if (carried) {
+    carried.position.set(axes.x.pos, drop, axes.z.pos);
+    carried.rotation.set(0, 0, 0);
+    clunk();
+    const placed = carried;
+    carried = null;
+    if (playing) judge(placed, axes.x.pos, axes.z.pos);
+  } else {
+    carried = target;
+    clunk();
+    under.set(hook.position.x, hook.position.y - 3.2, hook.position.z);
+    offset.copy(carried.position).sub(under);
+  }
+  state = 'up';
+}
+
+function updateCrane(dt) {
+  runHoist(dt);
+  const free = state === 'idle' && playing ? 1 : 0;
+  const { x, z } = axes;
+  move(x, free * (held('ArrowRight', 'KeyD') - held('ArrowLeft', 'KeyA')), dt);
+  move(z, free * (held('ArrowDown', 'KeyS') - held('ArrowUp', 'KeyW')), dt);
+  trolley.position.x = x.pos;
+  crane.position.z = z.pos;
+  hook.position.set(
+    x.pos + length * Math.sin(x.angle),
+    21 - length * Math.cos(x.angle) * Math.cos(z.angle),
+    z.pos + length * Math.sin(z.angle));
+  hook.rotation.set(-z.angle, 0, x.angle);
+  if (carried) {
+    offset.multiplyScalar(Math.exp(-4 * dt));
+    under.set(0, -3.2, 0).applyQuaternion(hook.quaternion);
+    carried.position.copy(hook.position).add(under).add(offset);
+    carried.quaternion.copy(hook.quaternion);
+  }
+  for (const c of cables) {
+    top_.set(x.pos, 21, z.pos + c.z);
+    end_.set(hook.position.x, hook.position.y + 0.4, hook.position.z + c.z);
+    c.m.position.copy(top_).add(end_).multiplyScalar(0.5);
+    c.m.scale.y = top_.distanceTo(end_);
+    c.m.quaternion.setFromUnitVectors(up, end_.sub(top_).normalize());
+  }
+}
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  const far = Math.max(1, 1.6 / camera.aspect);
+  camera.position.set(8 + 6 * far, 10 + 16 * far, 60 * far);
+  camera.lookAt(8, 10, 0);
+  scene.fog.near = 70 * far;
+  scene.fog.far = 220 * far;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+
+const p = seaGeo.attributes.position;
+let last = 0;
+setup();
+renderer.setAnimationLoop(ms => {
+  const t = ms / 1000;
+  const dt = Math.min(0.033, Math.max(0.001, t - last));
+  last = t;
+  if (playing) {
+    timeLeft = Math.max(0, timeLeft - dt);
+    hud();
+    if (timeLeft === 0) finish(false);
+  }
+  updateCrane(dt);
+  effects(dt);
+  for (let i = 0; i < p.count; i++) {
+    p.setY(i, Math.sin(p.getX(i) * 0.25 + t) * 0.25 + Math.cos(p.getZ(i) * 0.3 + t * 0.8) * 0.2);
+  }
+  p.needsUpdate = true;
+  spots.forEach((s, i) => s.material.opacity = 0.2 + 0.12 * Math.sin(t * 2.5 + i));
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
